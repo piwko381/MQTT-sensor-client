@@ -5,6 +5,8 @@
 
 typedef struct {
     const char *broker_uri;
+    const char *username;
+    const char *password;
 } mqtt_manager_config_t;
 
 esp_err_t mqtt_manager_init(const mqtt_manager_config_t *config);

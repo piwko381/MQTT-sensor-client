@@ -15,9 +15,32 @@ static const char *TAG = "MQTT Manager";
 static SemaphoreHandle_t s_lock = NULL;
 static esp_mqtt_client_handle_t s_client = NULL;
 static char *s_broker_uri = NULL;
+static char *s_username = NULL;
+static char *s_password = NULL;
 static bool s_initialized = false;
 static bool s_started = false;
 static bool s_connected = false;
+
+
+static void free_credentials_locked(void)
+{
+    free(s_broker_uri);
+    s_broker_uri = NULL;
+
+    free(s_username);
+    s_username = NULL;
+
+    free(s_password);
+    s_password = NULL;
+}
+
+static char *dup_non_empty(const char *str)
+{
+    if (!str || str[0] == '\0') {
+        return NULL;
+    }
+    return strdup(str);
+}
 
 
 static void mqtt_event_handler(
@@ -93,14 +116,31 @@ esp_err_t mqtt_manager_init(const mqtt_manager_config_t *config){
         return ESP_OK;
     }
 
-    free(s_broker_uri);
-    s_broker_uri = strdup(config->broker_uri);
+    free_credentials_locked();
 
+    s_broker_uri = strdup(config->broker_uri);
     if(!s_broker_uri){
-        free(s_broker_uri);
-        s_broker_uri = NULL;
+        free_credentials_locked();
         xSemaphoreGive(s_lock);
         return ESP_ERR_NO_MEM;
+    }
+
+    if(config->username && config->username[0] != '\0'){
+        s_username = dup_non_empty(config->username);
+        if(!s_username){
+            free_credentials_locked();
+            xSemaphoreGive(s_lock);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    if(config->password && config->password[0] != '\0'){
+        s_password = dup_non_empty(config->password);
+        if(!s_password){
+            free_credentials_locked();
+            xSemaphoreGive(s_lock);
+            return ESP_ERR_NO_MEM;
+        }
     }
 
     s_initialized = true;
@@ -128,6 +168,8 @@ esp_err_t mqtt_manager_start(void){
 
     esp_mqtt_client_config_t mqtt_config = {
         .broker.address.uri = s_broker_uri,
+        .credentials.username = s_username,
+        .credentials.authentication.password = s_password,
     };
 
     s_client = esp_mqtt_client_init(&mqtt_config);
