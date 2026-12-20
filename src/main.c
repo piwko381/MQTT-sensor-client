@@ -90,7 +90,7 @@ void app_main() {
 
 
     mqtt_manager_config_t mqtt_config = {
-        .broker_uri = "mqtt://192.168.34.24:1883",
+        .broker_uri = "ws://192.168.34.24:9001/",
         .username = MQTT_USER,
         .password = MQTT_PASSWORD,
     };
