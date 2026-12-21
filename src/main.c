@@ -93,6 +93,7 @@ void app_main() {
         .broker_uri = "ws://192.168.34.24:9001/",
         .username = MQTT_USER,
         .password = MQTT_PASSWORD,
+        .availability_topic = "kitchen/sensor/status",
     };
 
     ESP_ERROR_CHECK(mqtt_manager_init(&mqtt_config));

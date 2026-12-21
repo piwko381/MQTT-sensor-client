@@ -20,6 +20,7 @@ static esp_mqtt_client_handle_t s_client = NULL;
 static char *s_broker_uri = NULL;
 static char *s_username = NULL;
 static char *s_password = NULL;
+static char *s_availability_topic = NULL;
 static char *s_subscribe_topic = NULL;
 static int s_subscribe_qos = 1;
 static mqtt_manager_msg_cb_t s_on_message = NULL;
@@ -98,6 +99,15 @@ static publish_status_subscription_t *ensure_publish_status_locked(
         return NULL;
     }
 
+    size_t status_topic_len = topic_len + 7;
+    if (!s_availability_topic ||
+        strlen(s_availability_topic) != status_topic_len ||
+        memcmp(s_availability_topic, topic, topic_len) != 0 ||
+        strcmp(s_availability_topic + topic_len, "/status") != 0) {
+        ESP_LOGE(TAG, "Configure availability topic as %s/status", topic);
+        return NULL;
+    }
+
     item = calloc(1, sizeof(*item));
     if (!item) {
         return NULL;
@@ -132,7 +142,17 @@ static publish_status_subscription_t *ensure_publish_status_locked(
         ESP_LOGI(TAG, "Subscribed to publish control topic %s", item->enabled_topic);
     }
 
-    esp_mqtt_client_publish(client, item->status_topic, "1", 1, qos, 1);
+    int status_msg_id = esp_mqtt_client_publish(
+        client,
+        item->status_topic,
+        item->publish_enabled ? "1" : "0",
+        1,
+        1,
+        1
+    );
+    if (status_msg_id < 0) {
+        ESP_LOGE(TAG, "Failed to publish status to %s", item->status_topic);
+    }
     return item;
 }
 
@@ -169,6 +189,9 @@ static void free_config_strings_locked(void)
 
     free(s_password);
     s_password = NULL;
+
+    free(s_availability_topic);
+    s_availability_topic = NULL;
 
     free(s_subscribe_topic);
     s_subscribe_topic = NULL;
@@ -224,6 +247,17 @@ static void mqtt_event_handler(
                 if (msg_id < 0) {
                     ESP_LOGE(TAG, "Failed to subscribe to %s", item->enabled_topic);
                 }
+                int status_msg_id = esp_mqtt_client_publish(
+                    client,
+                    item->status_topic,
+                    item->publish_enabled ? "1" : "0",
+                    1,
+                    1,
+                    1
+                );
+                if (status_msg_id < 0) {
+                    ESP_LOGE(TAG, "Failed to publish status to %s", item->status_topic);
+                }
             }
             xSemaphoreGive(s_lock);
             break;
@@ -263,14 +297,17 @@ static void mqtt_event_handler(
                     int enabled = parse_enabled_status(event->data, event->data_len);
                     if (enabled >= 0) {
                         item->publish_enabled = enabled != 0;
-                        esp_mqtt_client_publish(
+                        int status_msg_id = esp_mqtt_client_publish(
                             event->client,
                             item->status_topic,
                             enabled ? "1" : "0",
                             1,
-                            s_subscribe_qos,
+                            1,
                             1
                         );
+                        if (status_msg_id < 0) {
+                            ESP_LOGE(TAG, "Failed to publish status to %s", item->status_topic);
+                        }
                         ESP_LOGI(
                             TAG,
                             "Publishing on %s %s",
@@ -304,7 +341,8 @@ static void mqtt_event_handler(
 
 esp_err_t mqtt_manager_init(const mqtt_manager_config_t *config){
     
-    if(!config || !config->broker_uri || config->broker_uri[0] == '\0'){
+    if(!config || !config->broker_uri || config->broker_uri[0] == '\0' ||
+       !config->availability_topic || config->availability_topic[0] == '\0'){
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -328,6 +366,13 @@ esp_err_t mqtt_manager_init(const mqtt_manager_config_t *config){
 
     s_broker_uri = strdup(config->broker_uri);
     if(!s_broker_uri){
+        free_config_strings_locked();
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_NO_MEM;
+    }
+
+    s_availability_topic = dup_non_empty(config->availability_topic);
+    if (!s_availability_topic) {
         free_config_strings_locked();
         xSemaphoreGive(s_lock);
         return ESP_ERR_NO_MEM;
@@ -392,6 +437,12 @@ esp_err_t mqtt_manager_start(void){
         .broker.address.uri = s_broker_uri,
         .credentials.username = s_username,
         .credentials.authentication.password = s_password,
+        .session.last_will.topic = s_availability_topic,
+        .session.last_will.msg = "0",
+        .session.last_will.msg_len = 1,
+        .session.last_will.qos = 1,
+        .session.last_will.retain = 1,
+        .session.keepalive = 10,
     };
 
     s_client = esp_mqtt_client_init(&mqtt_config);

@@ -16,6 +16,7 @@ typedef struct {
     const char *broker_uri;
     const char *username;
     const char *password;
+    const char *availability_topic;
     const char *subscribe_topic;
     int subscribe_qos;
     mqtt_manager_msg_cb_t on_message;
